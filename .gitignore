@@ -21,6 +21,8 @@ __pycache__/
 # Personal files
 resume.pdf
 professors.csv
+Book.xlsx
+check_excel.py
 
 # IDE
 .vscode/

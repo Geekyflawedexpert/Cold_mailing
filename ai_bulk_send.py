@@ -30,6 +30,7 @@ SENDER_NAME = os.getenv("SENDER_NAME", "Abhav Singh")
 SENDER_ROLL_NO = os.getenv("SENDER_ROLL_NO", "23B3035")
 SENDER_DEPARTMENT = os.getenv("SENDER_DEPARTMENT", "Economics")
 SENDER_PHONE = os.getenv("SENDER_PHONE")
+SENDER_WEBSITE = "https://geekyflawedexpert.github.io"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
 # Resume path
@@ -57,6 +58,7 @@ Student Information:
 - Department: {SENDER_DEPARTMENT}
 - University: IIT Bombay
 - Email: {SSO_EMAIL}
+- Portfolio Website: {SENDER_WEBSITE}
 
 Professor Information:
 - Name: Prof. {prof_name}
@@ -70,15 +72,17 @@ CRITICAL REQUIREMENTS:
 5. **Be Specific, Not Generic**: Lead with technical curiosity about their research. Avoid fluffy language. Be direct and precise.
 6. **Quantitative Mindset**: Emphasize analytical thinking, statistical rigor, and computational skills from Economics training.
 7. **Concise & Clear**: 200-250 words max. Technical but accessible.
-8. **Format**: HTML with <p> tags, NO subject line, end with professional signature.
+8. **Include Portfolio**: Mention that they can view more of the student's work at {SENDER_WEBSITE} (naturally integrated, not forced).
+9. **Format**: HTML with <p> tags, NO subject line, end with professional signature including portfolio link.
 
 TONE GUIDANCE:
 - Technical but not pretentious
 - Show you understand their research domain
 - Enthusiastic about intersection of Economics/Statistics and AI/ML
 - Highlight quantitative and computational skills
-- Mention any relevant projects, coursework, or technical experience
+- Mention any relevant projects, coursework, or technical experience (reference portfolio: https://geekyflawedexpert.github.io)
 - Be confident in your technical foundation
+- Include portfolio link in signature or body to showcase relevant projects
 
 Generate the email body in HTML format:
 """
@@ -98,6 +102,7 @@ Generate the email body in HTML format:
             {SENDER_DEPARTMENT}<br>
             IIT Bombay<br>
             Roll No: {SENDER_ROLL_NO}<br>
+            Portfolio: <a href="{SENDER_WEBSITE}">{SENDER_WEBSITE}</a><br>
             Email: {SSO_EMAIL}</p>
             """
             email_html += signature
@@ -141,6 +146,7 @@ def create_fallback_template(prof_name, research_interests):
             <strong>{SENDER_NAME}</strong><br>
             {SENDER_DEPARTMENT}, IIT Bombay<br>
             Roll No: {SENDER_ROLL_NO}<br>
+            Portfolio: <a href="{SENDER_WEBSITE}">{SENDER_WEBSITE}</a><br>
             {SSO_EMAIL}</p>
         </body>
     </html>
@@ -202,23 +208,55 @@ def send_email_with_resume(prof_name, prof_email, research_interests, use_ai=Tru
         return False
 
 
-def load_professors_from_csv(csv_file):
-    """Load professor data from CSV"""
+def load_professors_from_excel(excel_file):
+    """Load professor data from Excel file"""
     professors = []
     
     try:
-        with open(csv_file, 'r', encoding='utf-8') as f:
-            reader = csv.DictReader(f)
-            for row in reader:
-                professors.append({
-                    'name': row.get('name', ''),
-                    'email': row.get('email', ''),
-                    'research_interests': row.get('research_interests', '')
-                })
-        print(f"✅ Loaded {len(professors)} professors from CSV")
+        import pandas as pd
+        
+        # Read Excel file
+        df = pd.read_excel(excel_file)
+        
+        # Map columns: people-entry = name, people-entry 3 = email, 
+        # people-research + people-research 2 = research interests
+        # people-research href = portfolio/website link
+        
+        for idx, row in df.iterrows():
+            name = row.get('people-entry', '')
+            email = row.get('people-entry 3', '')
+            research1 = row.get('people-research', '')
+            research2 = row.get('people-research 2', '')
+            link = row.get('people-research href', '')
+            
+            # Skip if name or email is missing
+            if pd.isna(name) or pd.isna(email) or not email:
+                continue
+            
+            # Combine research interests
+            research_interests = []
+            if pd.notna(research1) and research1:
+                research_interests.append(str(research1))
+            if pd.notna(research2) and research2:
+                research_interests.append(str(research2))
+            
+            research_text = ', '.join(research_interests) if research_interests else 'Research and Academia'
+            
+            professors.append({
+                'name': str(name).strip(),
+                'email': str(email).strip(),
+                'research_interests': research_text,
+                'link': str(link) if pd.notna(link) else ''
+            })
+        
+        print(f"✅ Loaded {len(professors)} professors from Excel")
         return professors
+        
     except FileNotFoundError:
-        print(f"❌ CSV file not found: {csv_file}")
+        print(f"❌ Excel file not found: {excel_file}")
+        return []
+    except Exception as e:
+        print(f"❌ Error reading Excel file: {str(e)}")
         return []
 
 
@@ -266,23 +304,21 @@ def main():
     
     print()
     
-    # CSV file
-    csv_file = Path(__file__).parent / "professors.csv"
+    # Excel file
+    excel_file = Path(__file__).parent / "Book.xlsx"
     
-    if not os.path.exists(csv_file):
-        print(f"📝 Creating sample CSV: {csv_file}")
-        create_sample_csv(csv_file)
-        print("✅ Sample CSV created! Edit it with real professor data.")
-        print()
-        response = input("Want to send a test email to yourself? (yes/no): ").strip().lower()
-        if response != 'yes':
-            return
+    if not os.path.exists(excel_file):
+        print(f"❌ Error: Book.xlsx not found at {excel_file}")
+        print("Please place your Book.xlsx file in the project directory.")
+        return
     
-    # Load professors
-    professors = load_professors_from_csv(csv_file)
+    # Load professors from Excel
+    print(f"📖 Loading professors from Book.xlsx...")
+    professors = load_professors_from_excel(excel_file)
     
     if not professors:
-        print("No professors in CSV!")
+        print("❌ No valid professors found in Excel file!")
+        print("Make sure the file has 'people-entry' (name) and 'people-entry 3' (email) columns.")
         return
     
     # HARD FAILSAFE: Enforce 300 email limit

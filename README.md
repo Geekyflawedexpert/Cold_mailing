@@ -21,13 +21,15 @@ Cold_mailing/
 ├── backend/
 │   ├── main.py              # FastAPI application
 │   ├── email_service.py     # SMTP service
-│   ├── database.py          # SQLAlchemy models
+│   ├── database.py          # SQLAlchemy models & SQLite DB
 │   ├── config.py            # Configuration
 │   └── .env                 # Environment variables (NOT in git)
+├── data/
+│   └── professors.db        # SQLite database (auto-created by backend)
 ├── ai_bulk_send.py          # AI-powered bulk sender (MAIN SCRIPT)
 ├── send_email.py            # Simple email sender
 ├── bulk_send.py             # Basic bulk sender
-├── professors.csv           # Professor database (NOT in git)
+├── Book.xlsx                # Professor database Excel file (NOT in git)
 ├── resume.pdf               # Your resume (NOT in git)
 └── README.md
 ```
@@ -56,7 +58,7 @@ source .venv/bin/activate  # On macOS/Linux
 
 3. Install dependencies:
 ```bash
-pip install fastapi uvicorn python-dotenv sqlalchemy pydantic aiosmtplib google-generativeai
+pip install fastapi uvicorn python-dotenv sqlalchemy pydantic aiosmtplib google-generativeai openpyxl pandas
 ```
 
 4. Configure environment variables - Create `backend/.env`:
@@ -76,11 +78,20 @@ SENDER_DEPARTMENT=Your_Department
 GEMINI_API_KEY=your_gemini_api_key_here
 ```
 
-5. Add your resume:
-   - Place your resume as `resume.pdf` in the project root
+5. Add your professor database:
+   - Place your `Book.xlsx` file in the project root
+   - Excel columns expected: `people-entry` (name), `people-entry 3` (email), `people-research` & `people-research 2` (research interests), `people-research href` (professor website)
 
-6. Create professor database:
-   - Create `professors.csv` with columns: `name`, `email`, `research_interests`
+6. Add your portfolio and resume:
+   - Place your resume as `resume.pdf` in the project root
+   - Portfolio URL is hardcoded in the script: https://geekyflawedexpert.github.io (included in email signature)
+  - Place your resume as `resume.pdf` in the project root (this file is excluded from git by default).
+
+6. Create professor database / SQLite DB:
+  - For the CSV-based script (`ai_bulk_send.py`) add `professors.csv` in the project root with columns: `name`, `email`, `research_interests`.
+  - If you use the FastAPI backend (SQLAlchemy), the SQLite database file is expected at `data/professors.db` (relative to the project root).
+    - The project configuration sets `DATABASE_URL` to `sqlite:///data/professors.db` in `backend/config.py`.
+    - Create the `data/` directory at the project root if it does not exist and place your DB there, or let the backend create it automatically when it runs.
 
 ## Usage
 
