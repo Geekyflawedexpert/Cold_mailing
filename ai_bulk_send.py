@@ -14,7 +14,9 @@ import os
 from pathlib import Path
 import csv
 import time
-import google.generativeai as genai
+import json
+import urllib.request
+import urllib.error
 
 # Load environment variables
 env_path = Path(__file__).parent / "backend" / ".env"
@@ -33,24 +35,90 @@ SENDER_PHONE = os.getenv("SENDER_PHONE")
 SENDER_WEBSITE = "https://geekyflawedexpert.github.io"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
+# Ollama settings (local LLM) - preferred when Gemini quota is exhausted
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama2")
+USE_OLLAMA = os.getenv("USE_OLLAMA", "true").lower() in ("1", "true", "yes")
+
 # Resume path
 RESUME_PATH = "/Users/abhav/Cold_mailing/resume.pdf"
 
 # Email limits
 MAX_EMAILS_PER_DAY = 300
 
+# Sent emails log file
+SENT_LOG_FILE = Path(__file__).parent / "sent_emails.csv"
+
+
+def log_sent_email(prof_name, prof_email, research_interests, success, error_msg=""):
+    """Log sent email to CSV file for tracking"""
+    import csv
+    from datetime import datetime
+    
+    file_exists = os.path.exists(SENT_LOG_FILE)
+    
+    with open(SENT_LOG_FILE, 'a', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        
+        # Write header if file is new
+        if not file_exists:
+            writer.writerow(['Timestamp', 'Professor', 'Email', 'Research', 'Status', 'Error'])
+        
+        # Write log entry
+        writer.writerow([
+            datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            prof_name,
+            prof_email,
+            research_interests,
+            'SUCCESS' if success else 'FAILED',
+            error_msg
+        ])
+
+
+def _generate_via_ollama(prompt: str) -> str:
+    """Send prompt to Ollama HTTP API and return text output.
+
+    This is a best-effort parser: Ollama can return streaming or JSON. We try to
+    parse JSON then fallback to raw text.
+    """
+    try:
+        payload = {
+            "model": OLLAMA_MODEL,
+            "prompt": prompt,
+            "temperature": 0.2
+        }
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(f"{OLLAMA_URL.rstrip('/')}/api/generate", data=data,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            raw = resp.read().decode("utf-8")
+            # Try parse JSON
+            try:
+                j = json.loads(raw)
+                # common fields
+                for key in ("text", "result", "output", "generated_text", "content"):
+                    if key in j:
+                        return j[key]
+                if "choices" in j and isinstance(j["choices"], list) and j["choices"]:
+                    c = j["choices"][0]
+                    if isinstance(c, dict):
+                        return c.get("text") or c.get("message") or c.get("content") or json.dumps(c)
+                # fallback to raw
+                return raw
+            except Exception:
+                return raw
+    except urllib.error.HTTPError as he:
+        raise
+    except Exception as e:
+        raise
+
 
 def generate_personalized_email_with_ai(prof_name, research_interests):
-    """Use Gemini AI to generate a personalized email"""
-    
-    try:
-        # Configure Gemini
-        genai.configure(api_key=GEMINI_API_KEY)
-        model = genai.GenerativeModel('gemini-1.5-flash')  # Updated model name
-        
-        # Create prompt for Gemini
-        prompt = f"""
-You are helping a student write a professional cold email to a Data Science/AI professor for research collaboration.
+    """Generate email using Ollama (preferred). Falls back to template on any failure."""
+
+    # Build the same prompt we used previously
+    prompt = f"""
+Write a highly personalized, curious, and engaging cold email from an Economics student to a DS/AI professor.
 
 Student Information:
 - Name: {SENDER_NAME}
@@ -64,88 +132,86 @@ Professor Information:
 - Name: Prof. {prof_name}
 - Research Interests: {research_interests}
 
-CRITICAL REQUIREMENTS:
-1. **Technical & Professional**: Write for a DS/AI professor. Use technical terminology appropriately. Mention specific ML/AI methods, frameworks, or techniques relevant to their research.
-2. **Economics + Tech Intersection**: Highlight how Economics background provides unique perspective for DS/AI research (econometrics, causal inference, time-series analysis, behavioral data, optimization, game theory applications in AI).
-3. **Demonstrate Technical Competence**: Reference relevant technical skills - Python, R, statistical modeling, machine learning, data analysis. Connect these to their specific research in {research_interests}.
-4. **Show Research Understanding**: Mention specific ML/AI techniques related to their work (e.g., deep learning, NLP, computer vision, reinforcement learning, causal ML, etc. as applicable).
-5. **Be Specific, Not Generic**: Lead with technical curiosity about their research. Avoid fluffy language. Be direct and precise.
-6. **Quantitative Mindset**: Emphasize analytical thinking, statistical rigor, and computational skills from Economics training.
-7. **Concise & Clear**: 200-250 words max. Technical but accessible.
-8. **Include Portfolio**: Mention that they can view more of the student's work at {SENDER_WEBSITE} (naturally integrated, not forced).
-9. **Format**: HTML with <p> tags, NO subject line, end with professional signature including portfolio link.
+CRITICAL STYLE REQUIREMENTS:
+1. Start with genuine curiosity: open with a specific question, observation, or insight about their research (NOT "I hope this finds you well").
+2. Be conversational & human: write like a real person, not a robot. Use contractions, natural phrasing. Sound excited, curious.
+3. Show you've done homework: reference specific aspects of their research. Demonstrate understanding.
+4. Personal connection: explain WHY you're genuinely interested. What specific problem or question intrigues you?
+5. Make it catchy: first line should hook them - be intriguing, curious, or insightful about their work.
+6. Economics meets AI angle: connect econometric thinking/causal inference to their AI work naturally and conversationally.
+7. Be humble but confident: "I've been thinking about...", "What fascinates me...", "I'm curious how..."
+8. Technical but natural: mention ML/AI concepts, Python/R, statistical modeling - but weave them into the narrative naturally.
+9. Portfolio integration: reference {SENDER_WEBSITE} naturally ("I've been working on some projects...", "You can check out...")
+10. Concise: 180-220 words max. Every sentence should add value.
 
-TONE GUIDANCE:
-- Technical but not pretentious
-- Show you understand their research domain
-- Enthusiastic about intersection of Economics/Statistics and AI/ML
-- Highlight quantitative and computational skills
-- Mention any relevant projects, coursework, or technical experience (reference portfolio: https://geekyflawedexpert.github.io)
-- Be confident in your technical foundation
-- Include portfolio link in signature or body to showcase relevant projects
+FORMAT: HTML with <p> tags, NO subject line, end with a casual but professional signature
 
-Generate the email body in HTML format:
+TONE: Curious grad student passionate about research, NOT job applicant or salesperson. Sound human, engaged, intellectually curious.
 """
-        
-        print(f"  🤖 Generating personalized email with AI...")
-        response = model.generate_content(prompt)
-        email_html = response.text
-        
-        # Clean up if the AI adds markdown code blocks
+
+    try:
+        if USE_OLLAMA:
+            print(f"  🤖 Generating personalized email with Ollama ({OLLAMA_MODEL})...")
+            email_html = _generate_via_ollama(prompt)
+        else:
+            # If Ollama disabled, fall back to template
+            raise RuntimeError("Ollama disabled")
+
+        # Clean up markdown/code fences if present
         email_html = email_html.replace("```html", "").replace("```", "").strip()
-        
-        # Add signature if not included by AI
-        if SENDER_NAME not in email_html[-200:]:  # Check last 200 chars for signature
+
+        # Ensure signature present
+        if SENDER_NAME not in email_html[-200:]:
             signature = f"""
             <p>Best regards,<br>
             <strong>{SENDER_NAME}</strong><br>
             {SENDER_DEPARTMENT}<br>
             IIT Bombay<br>
             Roll No: {SENDER_ROLL_NO}<br>
-            Portfolio: <a href="{SENDER_WEBSITE}">{SENDER_WEBSITE}</a><br>
+            Portfolio: <a href=\"{SENDER_WEBSITE}\">{SENDER_WEBSITE}</a><br>
             Email: {SSO_EMAIL}</p>
             """
             email_html += signature
-        
+
         return f"<html><body>{email_html}</body></html>"
-        
+
     except Exception as e:
-        print(f"  ⚠️  AI generation failed: {str(e)}")
+        print(f"  ⚠️  AI generation failed (Ollama): {e}")
         print(f"  📝 Using fallback template...")
         return create_fallback_template(prof_name, research_interests)
 
 
 def create_fallback_template(prof_name, research_interests):
-    """Fallback template if AI fails"""
+    """Fallback template - more personal and curious"""
     
     return f"""
     <html>
         <body style="font-family: Arial, sans-serif; line-height: 1.6;">
             <p>Dear Prof. {prof_name},</p>
             
-            <p>I've been following your work in <strong>{research_interests}</strong>, and I'm particularly 
-            interested in how these methods intersect with econometric modeling and causal inference—areas 
-            where my Economics training has given me a solid quantitative foundation.</p>
+            <p>I've been diving into <strong>{research_interests}</strong> lately, and something keeps nagging at me: 
+            how do we bridge the gap between traditional econometric causal inference and modern ML methods? Your 
+            work seems to tackle exactly this kind of challenge.</p>
             
-            <p>As an Economics student at IIT Bombay, I've developed strong skills in statistical analysis, 
-            Python/R programming, and mathematical optimization. I'm especially drawn to applying machine 
-            learning techniques to economic data and behavioral analysis. Your research in 
-            <strong>{research_interests}</strong> aligns well with my interest in leveraging computational 
-            methods for data-driven insights.</p>
+            <p>Here's what fascinates me—as an Economics student at IIT Bombay, I'm constantly wrestling with 
+            questions about causality vs. prediction. I've been working with regression models and time-series 
+            analysis (you can check out some of my projects at <a href="{SENDER_WEBSITE}">{SENDER_WEBSITE}</a>), 
+            but I'm curious how techniques from <strong>{research_interests}</strong> could reshape how we think 
+            about economic data.</p>
             
-            <p>I've worked with regression models, time-series forecasting, and panel data analysis, and I'm 
-            eager to expand into more advanced ML/AI applications. I believe my background in economic theory 
-            combined with technical skills could bring a unique perspective to your research group.</p>
+            <p>I'm particularly interested in the intersection of behavioral patterns and computational methods. 
+            My Economics background gives me a different lens on data—thinking in terms of incentives, equilibria, 
+            and policy implications—which I think could complement technical ML approaches.</p>
             
-            <p>I've attached my resume with details on my projects and coursework. Would you have time for 
-            a brief discussion about potential research opportunities? I'm happy to adapt to your schedule.</p>
+            <p>Would you be open to a brief conversation about your research? I'd love to learn more about your 
+            work and explore if there's a way I could contribute, even in a small capacity. I've attached my 
+            resume for context.</p>
             
-            <p>Thank you for your consideration.</p>
+            <p>Thanks for taking the time to read this!</p>
             
-            <p>Best regards,<br>
+            <p>Best,<br>
             <strong>{SENDER_NAME}</strong><br>
-            {SENDER_DEPARTMENT}, IIT Bombay<br>
-            Roll No: {SENDER_ROLL_NO}<br>
+            Economics, IIT Bombay | Roll No: {SENDER_ROLL_NO}<br>
             Portfolio: <a href="{SENDER_WEBSITE}">{SENDER_WEBSITE}</a><br>
             {SSO_EMAIL}</p>
         </body>
@@ -201,10 +267,14 @@ def send_email_with_resume(prof_name, prof_email, research_interests, use_ai=Tru
             server.send_message(msg)
         
         print(f"  ✅ Email sent successfully!")
+        
+        # Log sent email
+        log_sent_email(prof_name, prof_email, research_interests, True)
         return True
         
     except Exception as e:
         print(f"  ❌ Failed: {str(e)}")
+        log_sent_email(prof_name, prof_email, research_interests, False, str(e))
         return False
 
 
@@ -314,16 +384,24 @@ def main():
     
     # Load professors from Excel
     print(f"📖 Loading professors from Book.xlsx...")
-    professors = load_professors_from_excel(excel_file)
+    all_professors = load_professors_from_excel(excel_file)
     
-    if not professors:
+    if not all_professors:
         print("❌ No valid professors found in Excel file!")
         print("Make sure the file has 'people-entry' (name) and 'people-entry 3' (email) columns.")
         return
     
+    # Skip first 3 (already sent)
+    SKIP_FIRST = 3
+    print(f"⏭️  Skipping first {SKIP_FIRST} professors (already sent)")
+    professors = all_professors[SKIP_FIRST:]
+    
+    print(f"📊 Total professors in file: {len(all_professors)}")
+    print(f"📊 After skipping first {SKIP_FIRST}: {len(professors)} remaining")
+    
     # HARD FAILSAFE: Enforce 300 email limit
     if len(professors) > MAX_EMAILS_PER_DAY:
-        print(f"🚨 FAILSAFE TRIGGERED: {len(professors)} professors found, but HARD LIMIT is {MAX_EMAILS_PER_DAY} emails/day")
+        print(f"🚨 FAILSAFE TRIGGERED: {len(professors)} professors remaining, but HARD LIMIT is {MAX_EMAILS_PER_DAY} emails/day")
         print(f"📊 Automatically limiting to first {MAX_EMAILS_PER_DAY} professors")
         professors = professors[:MAX_EMAILS_PER_DAY]
         print(f"✅ Failsafe applied: Will send to exactly {len(professors)} professors")
